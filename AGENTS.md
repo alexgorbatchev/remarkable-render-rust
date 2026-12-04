@@ -32,7 +32,7 @@ Native PDF inspection and reMarkable stroke previews. Inherit the parent `AGENTS
 - The renderer uses reversed native bitmap byte order for RGBA and source-over stroke compositing. Preserve white versus transparent background selection using `FPDFPage_HasTransparency`, DPI ceiling and bitmap size checks. Do not enable annotation rendering implicitly.
 - Planner date validity follows the supplied Gregorian year. Weekday names classify a header but need not match the calculated weekday. `Notes` takes precedence over `Day`; later duplicate pages win.
 - Tests in `tests/render.rs` exercise real PDFium, native strokes, original fixtures and Go-generated raster baselines. Preserve meaningful tolerances and source provenance in `tests/fixtures/PROVENANCE.md`; do not replace native tests with fake bindings.
-- Runtime-result changes require corresponding test-file changes and at least 90% line coverage, excluding `scripts/`. Record red/green and implementation-disable proof under `.tmp/`.
+- For executable behavior changes, add or update meaningful behavioral tests and apply the coverage scope and metrics in the `programming` skill. Record red/green and implementation-disable proof under `.tmp/`.
 - Format only this package. External libraries resolve from pinned GitHub revisions.
 
 ## Boundaries
