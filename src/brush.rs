@@ -240,6 +240,7 @@ fn render_highlighter(ink: &mut Pixmap, viewport: Viewport, line: &Line, color: 
         width_px,
         LineCap::Square,
         color,
+        BlendMode::Multiply,
     );
 }
 
@@ -255,14 +256,15 @@ fn render_shader(ink: &mut Pixmap, viewport: Viewport, line: &Line, color: Resol
         });
 
     if line.points.len() >= 2 && (max_w - min_w) > 2.0 {
-        // Use single-stroke buffered max-coverage rasterization so varying shader widths
-        // never self-overlap at vertices while separate passes still stack translucently.
+        // Use single-stroke buffered max-coverage rasterization with subtractive Multiply
+        // blending matching reMarkable Paper Pro's shader ink compositing.
         render_buffered_variable_stroke(
             ink,
             viewport,
             line,
             color,
             GrainMode::None,
+            true,
             |p, _prev, _angle, _last_w| {
                 let w = base_point_width(p, default_w);
                 let pressure = f64::from(p.pressure) / 255.0;
@@ -274,7 +276,15 @@ fn render_shader(ink: &mut Pixmap, viewport: Viewport, line: &Line, color: Resol
     } else {
         let width_rm = average_point_width(&line.points, default_w);
         let width_px = (width_rm * viewport.stroke_scale).max(2.0) as f32;
-        render_uniform_path(ink, viewport, &line.points, width_px, LineCap::Round, color);
+        render_uniform_path(
+            ink,
+            viewport,
+            &line.points,
+            width_px,
+            LineCap::Round,
+            color,
+            BlendMode::Multiply,
+        );
     }
 }
 
@@ -282,7 +292,15 @@ fn render_fineliner(ink: &mut Pixmap, viewport: Viewport, line: &Line, color: Re
     let default_w = (line.thickness_scale.max(0.25) * 2.4).max(1.0);
     let width_rm = average_point_width(&line.points, default_w);
     let width_px = (width_rm * viewport.stroke_scale).max(0.8) as f32;
-    render_uniform_path(ink, viewport, &line.points, width_px, LineCap::Round, color);
+    render_uniform_path(
+        ink,
+        viewport,
+        &line.points,
+        width_px,
+        LineCap::Round,
+        color,
+        BlendMode::SourceOver,
+    );
 }
 
 fn average_point_width(points: &[Point], fallback: f64) -> f64 {
@@ -308,10 +326,11 @@ fn render_uniform_path(
     width_px: f32,
     line_cap: LineCap,
     color: ResolvedColor,
+    blend_mode: BlendMode,
 ) {
     let mut paint = Paint {
         anti_alias: true,
-        blend_mode: BlendMode::SourceOver,
+        blend_mode,
         ..Paint::default()
     };
     let alpha_u8 = (color.alpha.clamp(0.0, 1.0) * 255.0).round() as u8;
@@ -392,6 +411,7 @@ fn render_modulated_brush(
         line,
         color,
         grain_mode,
+        false,
         |p, _prev, seg_angle, last_w| {
             let pressure = f64::from(p.pressure) / 255.0;
             let speed = f64::from(p.speed) / 4.0;
@@ -484,6 +504,7 @@ fn render_buffered_variable_stroke<F>(
     line: &Line,
     color: ResolvedColor,
     grain_mode: GrainMode,
+    multiply: bool,
     mut eval_point: F,
 ) where
     F: FnMut(&Point, Option<&Point>, Option<f64>, f64) -> (f64, f32),
@@ -587,7 +608,7 @@ fn render_buffered_variable_stroke<F>(
     }
 
     // Composite the completed single-stroke coverage onto the ink pixmap once.
-    composite_coverage_onto_pixmap(ink, &coverage, x0, y0, bbox_w, bbox_h, color);
+    composite_coverage_onto_pixmap(ink, &coverage, x0, y0, bbox_w, bbox_h, color, multiply);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -809,6 +830,7 @@ fn apply_grain(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn composite_coverage_onto_pixmap(
     ink: &mut Pixmap,
     coverage: &[u8],
@@ -817,6 +839,7 @@ fn composite_coverage_onto_pixmap(
     bbox_w: u32,
     bbox_h: u32,
     color: ResolvedColor,
+    multiply: bool,
 ) {
     let stride = ink.width() as usize;
     let pixels = ink.pixels_mut();
@@ -840,13 +863,25 @@ fn composite_coverage_onto_pixmap(
             let sb = (u16::from(color.b) * sa + 127) / 255;
 
             let dst = pixels[dst_row + x];
-            let inv = 255 - sa;
-            let out_a = (sa + (u16::from(dst.alpha()) * inv + 127) / 255).min(255) as u8;
-            let out_r = ((sr + (u16::from(dst.red()) * inv + 127) / 255).min(255) as u8).min(out_a);
-            let out_g =
-                ((sg + (u16::from(dst.green()) * inv + 127) / 255).min(255) as u8).min(out_a);
-            let out_b =
-                ((sb + (u16::from(dst.blue()) * inv + 127) / 255).min(255) as u8).min(out_a);
+            let da = u16::from(dst.alpha());
+            let inv_sa = 255 - sa;
+            let out_a = (sa + (da * inv_sa + 127) / 255).min(255) as u8;
+            let blend_chan = |sc: u16, dc: u16| -> u8 {
+                let raw = if multiply {
+                    let inv_da = 255 - da;
+                    (u32::from(sc) * u32::from(dc)
+                        + u32::from(sc) * u32::from(inv_da)
+                        + u32::from(dc) * u32::from(inv_sa)
+                        + 127)
+                        / 255
+                } else {
+                    u32::from(sc) + (u32::from(dc) * u32::from(inv_sa) + 127) / 255
+                };
+                (raw.min(255) as u8).min(out_a)
+            };
+            let out_r = blend_chan(sr, u16::from(dst.red()));
+            let out_g = blend_chan(sg, u16::from(dst.green()));
+            let out_b = blend_chan(sb, u16::from(dst.blue()));
 
             if let Some(premul) = PremultipliedColorU8::from_rgba(out_r, out_g, out_b, out_a) {
                 pixels[dst_row + x] = premul;
