@@ -1,8 +1,6 @@
-use crate::{DocumentSource, Error, Result};
+use crate::{DEFAULT_DPI, DocumentSource, Error, Result};
 use image::{ImageEncoder, Rgba, RgbaImage, codecs::png::PngEncoder};
 use resvg::{tiny_skia, usvg};
-
-pub const DEFAULT_DPI: i32 = 200;
 
 /// Rasterize a PDF page and optionally composite native v6 strokes over it.
 /// Non-positive DPI uses 200; the returned bytes are an RGBA PNG.

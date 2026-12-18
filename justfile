@@ -2,19 +2,22 @@ default:
     @just --list
 
 build:
-    cargo build --all-targets
+    cargo build --all-targets --locked
+    cargo build --no-default-features --all-targets --locked
 
 test:
-    cargo test
+    cargo test --locked
+    cargo test --no-default-features --locked
 
 fmt:
     cargo fmt --package remarkable-render -- --check
 
 lint:
-    cargo clippy --all-targets -- -D warnings
+    cargo clippy --all-targets --locked -- -D warnings
+    cargo clippy --no-default-features --all-targets --locked -- -D warnings
 
 coverage:
-    cargo llvm-cov --all-targets --fail-under-lines 90
+    cargo llvm-cov --all-targets --locked --fail-under-lines 90
 
 check: fmt lint test coverage
 
