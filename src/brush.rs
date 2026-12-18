@@ -91,7 +91,12 @@ fn resolve_stroke_color(kind: PenKind, item: &LineItem, line: &Line) -> Resolved
             }
         }
         _ => {
-            if let Some([r, g, b, a]) = ext {
+            // Empirical Paper Pro hardware behavior: non-translucent brushes read the
+            // `[0x84, 0x01, B, G, R, A]` color override only when `line.color` is
+            // `PenColor::Highlight` (9); other pen colors (e.g. Black = 0) ignore it.
+            if line.color.0 == 9
+                && let Some([r, g, b, a]) = ext
+            {
                 let alpha = if a > 0 { f32::from(a) / 255.0 } else { 1.0 };
                 ResolvedColor { r, g, b, alpha }
             } else {
@@ -247,10 +252,14 @@ fn render_highlighter(ink: &mut Pixmap, viewport: Viewport, line: &Line, color: 
 fn render_shader(ink: &mut Pixmap, viewport: Viewport, line: &Line, color: ResolvedColor) {
     // Check whether shader points vary significantly in width or pressure.
     let default_w = 48.0 * line.thickness_scale.clamp(0.5, 4.0);
+    let has_point_widths = line.points.iter().any(|p| p.width > 0);
+    // When a stroke carries explicit per-point widths, a `width == 0` endpoint is a
+    // zero-width tapered tip rather than a missing width that should snap to `default_w`.
+    let zero_width_fallback = if has_point_widths { 0.5 } else { default_w };
     let (min_w, max_w) = line
         .points
         .iter()
-        .map(|p| base_point_width(p, default_w))
+        .map(|p| base_point_width(p, zero_width_fallback))
         .fold((f64::INFINITY, 0.0_f64), |(lo, hi), w| {
             (lo.min(w), hi.max(w))
         });
@@ -266,9 +275,9 @@ fn render_shader(ink: &mut Pixmap, viewport: Viewport, line: &Line, color: Resol
             GrainMode::None,
             true,
             |p, _prev, _angle, _last_w| {
-                let w = base_point_width(p, default_w);
+                let w = base_point_width(p, zero_width_fallback);
                 let pressure = f64::from(p.pressure) / 255.0;
-                let width = (w * (0.85 + 0.30 * pressure)).max(2.0);
+                let width = (w * (0.85 + 0.30 * pressure)).max(0.8);
                 let alpha = (0.75 + 0.25 * pressure).clamp(0.5, 1.0) as f32;
                 (width, alpha)
             },
@@ -395,6 +404,14 @@ fn render_modulated_brush(
     color: ResolvedColor,
 ) {
     let scale = line.thickness_scale.max(0.25);
+    let has_point_widths = line.points.iter().any(|p| p.width > 0);
+    let point_width = |p: &Point, fallback: f64| -> f64 {
+        if has_point_widths {
+            base_point_width(p, 0.5)
+        } else {
+            base_point_width(p, fallback)
+        }
+    };
     let grain_mode = match kind {
         PenKind::Pencil => GrainMode::Pencil,
         PenKind::MechanicalPencil => GrainMode::MechanicalPencil,
@@ -420,7 +437,7 @@ fn render_modulated_brush(
 
             match kind {
                 PenKind::Pencil => {
-                    let base = base_point_width(p, scale * 2.5);
+                    let base = point_width(p, scale * 2.5);
                     let width = (base * (0.55 + 0.70 * pressure) - 0.15 * speed_norm)
                         .clamp(0.6, scale * 14.0);
                     let opacity = (0.14 + 0.84 * pressure.powf(1.15) - 0.12 * speed_norm)
@@ -428,29 +445,29 @@ fn render_modulated_brush(
                     (width, opacity)
                 }
                 PenKind::MechanicalPencil => {
-                    let base = base_point_width(p, scale * 1.4);
+                    let base = point_width(p, scale * 1.4);
                     let width = (base * (0.75 + 0.35 * pressure)).clamp(0.5, scale * 6.0);
                     let opacity =
                         (0.32 + 0.58 * pressure - 0.08 * speed_norm).clamp(0.22, 0.90) as f32;
                     (width, opacity)
                 }
                 PenKind::Paintbrush => {
-                    let base = base_point_width(p, scale * 5.0);
-                    let target = (base * (0.30 + 1.35 * pressure.powf(1.2))
-                        - 0.30 * tilt_rad.sin().abs()
-                        - 0.45 * speed_norm)
+                    let base = point_width(p, scale * 5.0);
+                    let target = (base * (0.25 + 0.95 * pressure.powf(1.1))
+                        - 0.25 * tilt_rad.sin().abs()
+                        - 0.35 * speed_norm)
                         .max(0.6);
                     let width = if last_w > 0.0 {
                         0.75 * target + 0.25 * last_w
                     } else {
                         target
                     };
-                    let intensity = (0.18 + 0.82 * pressure.powf(1.35) - 0.16 * speed_norm)
+                    let intensity = (0.14 + 0.86 * pressure.powf(0.65) - 0.14 * speed_norm)
                         .clamp(0.12, 1.0) as f32;
                     (width, intensity)
                 }
                 PenKind::Calligraphy => {
-                    let base = base_point_width(p, scale * 4.5);
+                    let base = point_width(p, scale * 4.5);
                     // Broad chiseled nib: widest perpendicular to nib angle, thinnest parallel.
                     let nib_factor = if let Some(angle) = seg_angle {
                         0.28 + 0.72 * (angle - CALLIGRAPHY_NIB_ANGLE).sin().abs()
@@ -467,14 +484,14 @@ fn render_modulated_brush(
                     (width, opacity)
                 }
                 PenKind::Ballpoint => {
-                    let base = base_point_width(p, scale * 1.8);
+                    let base = point_width(p, scale * 1.8);
                     let width = (base * (0.65 + 0.55 * pressure) - 0.20 * speed_norm).max(0.5);
                     let opacity =
                         (0.55 + 0.45 * pressure - 0.08 * speed_norm).clamp(0.35, 1.0) as f32;
                     (width, opacity)
                 }
                 PenKind::Marker => {
-                    let base = base_point_width(p, scale * 4.0);
+                    let base = point_width(p, scale * 4.0);
                     let target =
                         (base * (0.75 + 0.35 * pressure) - 0.20 * tilt_rad.cos().abs()).max(1.0);
                     let width = if last_w > 0.0 {
@@ -484,7 +501,7 @@ fn render_modulated_brush(
                     };
                     (width, 0.95)
                 }
-                _ => (base_point_width(p, scale * 2.0).max(0.8), 1.0),
+                _ => (point_width(p, scale * 2.0).max(0.8), 1.0),
             }
         },
     );

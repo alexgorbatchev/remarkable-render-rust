@@ -1194,7 +1194,7 @@ fn brush_fidelity_all_tools_single_point_and_eraser_clears_to_background() {
         },
         Vec::new(),
     ));
-    // Thick black block to be partially erased by Eraser + EraserArea.
+    // Thick block with Paper Pro custom BGRA (PenColor::Highlight = 9) to be partially erased.
     scene.blocks.push(line_block(
         cid(1),
         cid(5),
@@ -1202,7 +1202,7 @@ fn brush_fidelity_all_tools_single_point_and_eraser_clears_to_background() {
         CrdtId::default(),
         Line {
             tool: PenTool(4), // Fineliner with RGBA extension
-            color: PenColor(0),
+            color: PenColor(9),
             thickness_scale: 2.0,
             points: vec![
                 make_point(-100.0, 190.0, 160, 255, 0, 0),
@@ -1322,6 +1322,95 @@ fn brush_fidelity_all_tools_single_point_and_eraser_clears_to_background() {
     );
     assert_eq!(paper.get_pixel(120, 190).0, Background::Paper.rgba());
     assert_eq!(paper.get_pixel(200, 190).0, Background::Paper.rgba());
+}
+
+#[test]
+fn opaque_bgra_requires_highlight_pen_color_and_zero_width_shader_tip_tapers() {
+    let canvas = CanvasSize::new(320.0, 240.0, 100.0);
+    let mut scene = Scene::default();
+    let amber = paper_pro_rgba(238, 168, 78, 254);
+
+    // PenColor(9) + BGRA on Paintbrush renders custom Amber.
+    scene.blocks.push(line_block(
+        cid(1),
+        cid(1),
+        CrdtId::default(),
+        CrdtId::default(),
+        Line {
+            tool: PenTool(12),
+            color: PenColor(9),
+            thickness_scale: 2.0,
+            points: vec![
+                make_point(-100.0, 50.0, 64, 240, 10, 0),
+                make_point(100.0, 50.0, 64, 240, 10, 0),
+            ],
+            ..Line::default()
+        },
+        amber.clone(),
+    ));
+    // PenColor(0) + BGRA on Paintbrush ignores BGRA and renders Black (matching Paper Pro hardware).
+    scene.blocks.push(line_block(
+        cid(1),
+        cid(2),
+        cid(1),
+        CrdtId::default(),
+        Line {
+            tool: PenTool(12),
+            color: PenColor(0),
+            thickness_scale: 2.0,
+            points: vec![
+                make_point(-100.0, 110.0, 64, 240, 10, 0),
+                make_point(100.0, 110.0, 64, 240, 10, 0),
+            ],
+            ..Line::default()
+        },
+        amber.clone(),
+    ));
+    // Variable-width Shader ending at width = 0 must taper cleanly instead of snapping to default_w.
+    scene.blocks.push(line_block(
+        cid(1),
+        cid(3),
+        cid(2),
+        CrdtId::default(),
+        Line {
+            tool: PenTool(23),
+            color: PenColor(9),
+            thickness_scale: 2.0,
+            points: vec![
+                make_point(-100.0, 180.0, 16, 80, 10, 0),
+                make_point(0.0, 180.0, 160, 240, 10, 0),
+                make_point(100.0, 180.0, 0, 40, 10, 0),
+            ],
+            ..Line::default()
+        },
+        amber,
+    ));
+
+    let img = decode_png(
+        &render_scene_to_png(
+            &scene,
+            &RenderOptions::default()
+                .with_canvas(canvas)
+                .with_background(Background::White),
+        )
+        .unwrap(),
+    );
+    let amber_px = img.get_pixel(160, 50).0;
+    assert!(
+        amber_px[0] > 210 && amber_px[1] > 140 && amber_px[2] < 120,
+        "PenColor(9) + BGRA must render Amber, got {amber_px:?}"
+    );
+    let black_px = img.get_pixel(160, 110).0;
+    assert!(
+        black_px[0] < 40 && black_px[1] < 40 && black_px[2] < 40,
+        "PenColor(0) + BGRA must ignore BGRA and render Black, got {black_px:?}"
+    );
+    // 18 px above the tapered right tip (x=260, y=162) must stay pure white (no 96px end-cap dot!).
+    assert_eq!(
+        img.get_pixel(260, 162).0,
+        [255, 255, 255, 255],
+        "zero-width shader endpoint must not snap to default_w circle"
+    );
 }
 
 #[test]
