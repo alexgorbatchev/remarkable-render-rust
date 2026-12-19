@@ -1,6 +1,6 @@
 `remarkable-render` rasterizes native reMarkable `.rm` stroke scenes directly to PNG and inspects or composites PDFs for Rust applications that author, preview, or browse tablet documents.
 
-| Standalone `.rm` portrait | Declarative vector engraving | Calibrated brush & BGRA probe | Coordinate grid & margin overlays |
+| Standalone `.rm` portrait ([source](https://github.com/alexgorbatchev/remarkable-ink-rust/blob/main/examples/mona-lisa.jpg)) | Declarative engraving ([JSON](https://github.com/alexgorbatchev/remarkable-ink-rust/blob/main/examples/celestial-astrolabe.json)) | Calibrated brush & BGRA probe | Coordinate grid & margin overlays |
 | :---: | :---: | :---: | :---: |
 | ![8,757-stroke Mona Lisa native .rm portrait rendered offline without PDFium](docs/assets/mona-lisa.png) | ![Multi-layer celestial astrolabe and compass rose rendered from native .rm strokes](docs/assets/celestial-astrolabe.png) | ![Paper Pro BGRA gating, opaque SourceOver crossings, variable taper, and Multiply shader probe](docs/assets/brush-fidelity-probe.png) | ![Calibration swatch rendered with center-origin coordinate grid and safe-margin overlays](docs/assets/calibration-swatch-grid.png) |
 
