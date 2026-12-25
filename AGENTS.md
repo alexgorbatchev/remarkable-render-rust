@@ -23,7 +23,7 @@ Native PDF inspection and reMarkable stroke previews. Inherit the parent `AGENTS
 - `src/native.rs` owns the process-wide PDFium runtime. Keep initialization once-only, the dynamic bindings alive for the process, and every native operation, including destruction, under the engine mutex. Do not construct a separate high-level `Pdfium` owner, which independently initializes/destroys the same global runtime.
 - Native document bytes must outlive `FPDF_DOCUMENT`; text pages close before pages, and pages/bitmaps close before releasing their lock. Keep safety arguments beside every unsafe operation and Send/Sync implementation.
 - Bind public `PdfiumLibraryBindings` directly. High-level URI helpers reject invalid UTF-8 and cannot preserve this library's raw URI contract. Verify library bytes against `pdfium-bundled`'s platform pin even for an explicit `PDFIUM_LIB_PATH`; do not bypass verification.
-- Keep `pdfium-render` and `pdfium-bundled` API/build versions compatible. `pdfium_latest` currently binds PDFium 8066 through the pinned dependency. Inspect upstream API and binary requirements before changing either dependency.
+- Keep `pdfium-render` and `pdfium-bundled` API/build versions compatible. The bundle enables `pdfium_latest`, so keep the bindings pinned to a version compatible with the bundled PDFium binary. Inspect upstream API and binary requirements before changing either dependency.
 
 ## Behavior and verification
 
